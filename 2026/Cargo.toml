@@ -1,0 +1,10 @@
+[package]
+name = "advent_of_code_2026"
+description = "Advent of Code solutions for 2026"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+
+[dependencies]
+advent_lib = { workspace = true }
+anyhow = { workspace = true }
