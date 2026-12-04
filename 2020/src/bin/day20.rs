@@ -183,7 +183,29 @@ impl Tile {
       }
     }
   }
+
+  /// After considering flips and rotations, is the cell at the given coordinate true or false?
+  /// Doing this is slow and defeats the purpose of all the optimizations of part 1, but part 2
+  /// is significantly easier to write with this.
+  fn get(&self, in_x: usize, in_y: usize) -> bool {
+    assert!(in_x <= 9 && in_y <= 9, "Coordinates out of bounds");
+    let (x, y) = match (self.get_rotation(), self.get_flipped()) {
+      (0, false) => (in_x, in_y),
+      (0, true) => (9 - in_x, in_y),
+      (1, false) => (in_y, 9 - in_x),
+      (1, true) => (9 - in_y, 9 - in_x),
+      (2, false) => (9 - in_x, 9 - in_y),
+      (2, true) => (in_x, 9 - in_y),
+      (3, false) => (9 - in_y, in_x),
+      (3, true) => (in_y, in_x),
+      _ => {
+        unreachable!("Rotation should not be outside of 0..=3");
+      }
+    };
+    ((self.state >> (99 - (x + (y * 10)))) & 0b1) != 0
+  }
 }
+
 impl std::fmt::Debug for Tile {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     writeln!(
@@ -204,6 +226,154 @@ impl std::fmt::Debug for Tile {
     }
     writeln!(f)
   }
+}
+
+fn find_arrangement(init_tiles: &Parsed) -> Result<Vec<Tile>> {
+  // TODO: This takes about 32ms for part 1, and part 2 relies on it, so my optimizations could be ... more optimal.
+  let tiles: Vec<Tile> = init_tiles.iter().map(Tile::from_parsed).collect();
+
+  let dim = (tiles.len() as f64).sqrt() as usize;
+  assert!(
+    dim * dim == tiles.len(),
+    "Number of tiles, {} is not a square number",
+    tiles.len()
+  );
+
+  // Non-memoized basic DFS, aborting a path that cannot continue.
+  // Since a Tile is just two u128's, we'll store a list splitting what's taken and what's not for a path,
+  // to speed up processing of potential additions.
+  let mut frontier: Vec<(Vec<Tile>, Vec<Tile>)> = vec![(vec![], tiles.clone())];
+  while let Some((taken, remaining)) = frontier.pop() {
+    let slot = taken.len();
+    if slot == tiles.len() {
+      return Ok(taken);
+    }
+
+    // Okay, there are possible remaining tiles. For each one, and each transform thereof, check if
+    // if can fit into the next slot. If it can, push that updated path to the frontier. Otherwise, skip it.
+    for (ri, rem) in remaining.iter().enumerate() {
+      for t in rem.all_transforms() {
+        // This tile's top edge needs to match the bottom edge of the tile above, if present
+        if slot > dim && taken[slot - dim].bottom_edge() != t.top_edge() {
+          continue;
+        }
+
+        // This tile's left edge needs to match the right edge of the tile to the left, if present
+        if slot % dim > 0 && taken[slot - 1].right_edge() != t.left_edge() {
+          continue;
+        }
+
+        // This one fits, so it enters the frontier.
+        let mut next_taken = taken.clone();
+        next_taken.push(t);
+        let mut next_remaining = remaining.clone();
+        next_remaining.remove(ri);
+        frontier.push((next_taken, next_remaining));
+      }
+    }
+  }
+
+  // If we get here, there was no permutation of all tiles that lines up as desired.
+  bail!("Failed to find a solution!");
+}
+
+/// Part 2 involves actually inspecting the grid that we didn't need to build in part 1.
+/// This builds the grid so that count_monsters has less math to do.
+fn build_part2_image(dim: usize, arrangement: &[Tile]) -> Vec<Vec<bool>> {
+  let mut assembled: Vec<Vec<bool>> = vec![vec![false; dim * 8]; dim * 8];
+  for ty in 0..dim {
+    for tx in 0..dim {
+      let t = arrangement[tx + dim * ty];
+      for inner_y in 1..=8 {
+        for inner_x in 1..=8 {
+          let is_set = t.get(inner_x, inner_y);
+          let x_asm = tx * 8 + inner_x - 1;
+          let y_asm = ty * 8 + inner_y - 1;
+          assembled[y_asm][x_asm] = is_set;
+        }
+      }
+    }
+  }
+  assembled
+}
+
+/// With the image from build_part2_image, check all 8 flip/rotation permutations of the entire image
+/// for the sea monster pattern. There are no overlaps to deal with.
+/// The first permutation that has at least one sea monster pattern is guaranteed to be the only one.
+fn count_monsters(assembled: Vec<Vec<bool>>) -> Result<usize> {
+  // Helper method to transform the coordinates we're looking at rather than the grid itself.
+  let get_asm = |rot: u8, flipped: bool, in_x: usize, in_y: usize| -> bool {
+    let dim_asm = assembled.len() - 1;
+    let (x, y) = match (rot, flipped) {
+      (0, false) => (in_x, in_y),
+      (0, true) => (dim_asm - in_x, in_y),
+      (1, false) => (in_y, dim_asm - in_x),
+      (1, true) => (dim_asm - in_y, dim_asm - in_x),
+      (2, false) => (dim_asm - in_x, dim_asm - in_y),
+      (2, true) => (in_x, dim_asm - in_y),
+      (3, false) => (dim_asm - in_y, in_x),
+      (3, true) => (in_y, in_x),
+      _ => {
+        unreachable!("Rotation should not be outside of 0..=3");
+      }
+    };
+    assembled[y][x]
+  };
+
+  for flip in [false, true] {
+    for rot in 0..=3 {
+      let mut found = 0;
+      // Simlar to Tile.get(x, y), we'll start scanning transformed coordinates.
+      // We look for the middle line of the serpent, as it's pretty unique,
+      // then check for the single hash above and the patterned line below.
+      // If we find it, add to the count and keep going.
+      for pre_y in 1..(assembled.len() - 1) {
+        'candidate: for pre_x in 0..(assembled[0].len() - 20) {
+          // Look for the middle line, which has 20 spaces and 8 of them need to be set.
+          for pre_x2 in [
+            pre_x,
+            pre_x + 5,
+            pre_x + 6,
+            pre_x + 11,
+            pre_x + 12,
+            pre_x + 17,
+            pre_x + 18,
+            pre_x + 19,
+          ] {
+            if !get_asm(rot, flip, pre_x2, pre_y) {
+              continue 'candidate;
+            }
+          }
+          // If we get here, the middle line matched, so check the line above
+          if !get_asm(rot, flip, pre_x + 18, pre_y - 1) {
+            continue 'candidate;
+          }
+          // And the line below
+          for pre_x3 in [
+            pre_x + 1,
+            pre_x + 4,
+            pre_x + 7,
+            pre_x + 10,
+            pre_x + 13,
+            pre_x + 16,
+          ] {
+            if !get_asm(rot, flip, pre_x3, pre_y + 1) {
+              continue 'candidate;
+            }
+          }
+
+          // If we get here, we found a sea monster.
+          found += 1;
+        }
+      }
+
+      if found > 0 {
+        return Ok(found);
+      }
+    }
+  }
+
+  bail!("Failed to find any sea monsters");
 }
 
 struct Solver;
@@ -230,60 +400,26 @@ impl Day<Parsed, P1Out, P2Out> for Solver {
   }
 
   fn part1(&self, init_tiles: &Parsed, _: Option<String>) -> Result<P1Out> {
-    // TODO: If this works, and part 2 doesn't break its assumptions, then make it what parse does directly.
-    let tiles: Vec<Tile> = init_tiles.iter().map(Tile::from_parsed).collect();
-
-    let dim = (tiles.len() as f64).sqrt() as usize;
-    assert!(
-      dim * dim == tiles.len(),
-      "Number of tiles, {} is not a square number",
-      tiles.len()
-    );
-
-    // Non-memoized basic DFS, aborting a path that cannot continue.
-    // Since a Tile is just two u128's, we'll store a list splitting what's taken and what's not for a path,
-    // to speed up processing of potential additions.
-    let mut frontier: Vec<(Vec<Tile>, Vec<Tile>)> = vec![(vec![], tiles.clone())];
-    while let Some((taken, remaining)) = frontier.pop() {
-      let slot = taken.len();
-      if slot == tiles.len() {
-        let nw = taken[0].get_id();
-        let ne = taken[dim - 1].get_id();
-        let sw = taken[taken.len() - dim].get_id();
-        let se = taken[taken.len() - 1].get_id();
-        return Ok(nw * ne * sw * se);
-      }
-
-      // Okay, there are possible remaining tiles. For each one, and each transform thereof, check if
-      // if can fit into the next slot. If it can, push that updated path to the frontier. Otherwise, skip it.
-      for (ri, rem) in remaining.iter().enumerate() {
-        for t in rem.all_transforms() {
-          // This tile's top edge needs to match the bottom edge of the tile above, if present
-          if slot > dim && taken[slot - dim].bottom_edge() != t.top_edge() {
-            continue;
-          }
-
-          // This tile's left edge needs to match the right edge of the tile to the left, if present
-          if slot % dim > 0 && taken[slot - 1].right_edge() != t.left_edge() {
-            continue;
-          }
-
-          // This one fits, so it enters the frontier.
-          let mut next_taken = taken.clone();
-          next_taken.push(t);
-          let mut next_remaining = remaining.clone();
-          next_remaining.remove(ri);
-          frontier.push((next_taken, next_remaining));
-        }
-      }
-    }
-
-    // If we get here, there was no permutation of all tiles that lines up as desired.
-    bail!("Failed to find a solution!");
+    let dim = (init_tiles.len() as f64).sqrt() as usize;
+    let arrangement = find_arrangement(init_tiles)?;
+    let nw = arrangement[0].get_id();
+    let ne = arrangement[dim - 1].get_id();
+    let sw = arrangement[arrangement.len() - dim].get_id();
+    let se = arrangement[arrangement.len() - 1].get_id();
+    Ok(nw * ne * sw * se)
   }
 
-  fn part2(&self, _tiles: &Parsed, _: Option<String>) -> Result<P2Out> {
-    Ok(0)
+  fn part2(&self, init_tiles: &Parsed, _: Option<String>) -> Result<P2Out> {
+    let dim = (init_tiles.len() as f64).sqrt() as usize;
+    let arrangement = find_arrangement(init_tiles)?;
+    let assembled = build_part2_image(dim, &arrangement);
+    let all_hash_count: usize = assembled
+      .iter()
+      .map(|row| row.iter().filter(|b| **b).count())
+      .sum();
+    let num_monsters = count_monsters(assembled)?;
+    // Sea monsters have 15 cells that are part of them, so we just subtract that many per monster.
+    Ok(all_hash_count - (num_monsters * 15))
   }
 }
 
