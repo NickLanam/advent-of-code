@@ -4,68 +4,139 @@ use advent_lib::{
 };
 use anyhow::Result;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tile {
-  Wall,
-  Damaged,
-  NS,
-  EW,
-  SE,
-  SW,
-  NE,
-  NW,
+const N: u8 = 0x01;
+const E: u8 = 0x02;
+const S: u8 = 0x04;
+const W: u8 = 0x08;
+const B: u8 = 0xF0;
+
+fn to_tile(ch: char) -> u8 {
+  match ch {
+    '#' => B,
+    '.' => 0,
+    '|' => N | S,
+    '-' => E | W,
+    'F' => S | E,
+    '7' => S | W,
+    'L' => N | E,
+    'J' => N | W,
+    _ => panic!("Unrecognized input character: {ch}"),
+  }
 }
-impl From<char> for Tile {
-  fn from(value: char) -> Self {
-    match value {
-      '#' => Self::Wall,
-      '.' => Self::Damaged,
-      '|' => Self::NS,
-      '-' => Self::EW,
-      'F' => Self::SE,
-      '7' => Self::SW,
-      'L' => Self::NE,
-      'J' => Self::NW,
-      _ => panic!("Unrecognized input character: {value}"),
+
+fn opposite(t: u8) -> u8 {
+  match t {
+    N => S,
+    E => W,
+    S => N,
+    W => E,
+    _ => panic!("You can't flip a non-cardinal like that"),
+  }
+}
+
+fn navigate(x_in: i32, y_in: i32, connected_to: u8, grid: &Infinite2dGrid<u8>) -> u8 {
+  let mut x = x_in;
+  let mut y = y_in;
+  let mut c = connected_to;
+  loop {
+    let (dx, dy) = match c {
+      N => (0, -1),
+      E => (1, 0),
+      S => (0, 1),
+      W => (-1, 0),
+      _ => panic!("connected_to was not a cardinal direction"),
+    };
+    x += dx;
+    y += dy;
+    let &t = grid.get(x, y).unwrap_or(&B);
+    if t == 0 {
+      break;
+    }
+    c = t ^ opposite(c);
+  }
+  for (dir, dx, dy) in [(N, 0, -1), (E, 1, 0), (S, 0, 1), (W, -1, 0)] {
+    if y_in + dy == y && x_in + dx == x {
+      return dir;
     }
   }
+  0
 }
-impl std::fmt::Display for Tile {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    write!(
-      f,
-      "{}",
-      match self {
-        Self::Wall => '#',
-        Self::Damaged => '.',
-        Self::NS => '|',
-        Self::EW => '-',
-        Self::SE => 'F',
-        Self::SW => '7',
-        Self::NE => 'L',
-        Self::NW => 'J',
+
+fn solve((w, h, init_grid): &Parsed, is_part_2: bool) -> usize {
+  let mut grid = init_grid.clone();
+
+  // First, try to transform any unsolved items into solved ones if they could only possibly be one two-connection item.
+  // Do this repeatedly until we find no transformations.
+  'fill: loop {
+    for y in 0..(*h as i32) {
+      'scan: for x in 0..(*w as i32) {
+        let t = *grid.get(x, y).unwrap_or(&B);
+        if t != 0 {
+          continue 'scan;
+        }
+        let mut num_blocked = 0;
+        let mut blocked_by = 0_u8;
+        let mut num_connected = 0;
+        let mut connected_to = 0_u8;
+
+        for (dir, dx, dy) in [(N, 0, -1), (E, 1, 0), (S, 0, 1), (W, -1, 0)] {
+          let &t2 = grid.get(x + dx, y + dy).unwrap_or(&B);
+          if t2 != 0 {
+            if (t2 & opposite(dir)) != 0 {
+              connected_to |= dir;
+              num_connected += 1;
+            } else {
+              blocked_by |= dir;
+              num_blocked += 1;
+            }
+          }
+        }
+
+        if is_part_2 && num_connected == num_blocked && num_blocked == 1 {
+          let nav = navigate(x, y, connected_to, &grid);
+          if nav != 0 {
+            blocked_by |= nav;
+            num_blocked = 2;
+          }
+        }
+
+        if num_connected == 2 {
+          grid.insert(x, y, connected_to);
+          continue 'fill;
+        } else if num_blocked == 2 {
+          grid.insert(x, y, 15 ^ blocked_by);
+          continue 'fill;
+        }
       }
-    )
+    }
+    // If we get here, we didn't change anything in the loop
+    break;
   }
-}
-impl Tile {
-  fn blocks_from_north(&self) -> bool {
-    matches!(self, Tile::Wall | Tile::SE | Tile::EW | Tile::SW)
+
+  // Now calculate the score.
+  let mut score = 0;
+  for y in 0..(*h as i32) {
+    for x in 0..(*w as i32) {
+      let t = grid.get(x, y).unwrap();
+      let pf = 1 + (1_000 * (x as usize)) + (y as usize);
+      score += pf
+        * match *t {
+          t if t == (N | S) => 2,
+          t if t == (E | W) => 3,
+          t if t == (S | E) => 5,
+          t if t == (S | W) => 7,
+          t if t == (N | E) => 11,
+          t if t == (N | W) => 13,
+          _ => 0,
+        };
+    }
   }
-  fn blocks_from_east(&self) -> bool {
-    matches!(self, Tile::Wall | Tile::NS | Tile::NW | Tile::SW)
-  }
-  fn blocks_from_south(&self) -> bool {
-    matches!(self, Tile::Wall | Tile::NE | Tile::EW | Tile::NW)
-  }
-  fn blocks_from_west(&self) -> bool {
-    matches!(self, Tile::Wall | Tile::NS | Tile::NE | Tile::SE)
-  }
+  score
 }
 
 type P1Out = usize;
 type P2Out = usize;
-type Parsed = (usize, usize, Infinite2dGrid<Tile>);
+type Parsed = (usize, usize, Infinite2dGrid<u8>);
 
 struct Solver;
 impl Day<Parsed, P1Out, P2Out> for Solver {
@@ -73,86 +144,16 @@ impl Day<Parsed, P1Out, P2Out> for Solver {
     Ok((
       lines[0].len(),
       lines.len(),
-      Infinite2dGrid::from_input_lines(&lines, Tile::from),
+      Infinite2dGrid::from_input_lines(&lines, to_tile),
     ))
   }
 
-  fn part1(&self, (w, h, init_grid): &Parsed, _: Option<String>) -> Result<P1Out> {
-    let mut grid = init_grid.clone();
-
-    // First, try to transform any unsolved items into solved ones if they could only possibly be one two-connection item.
-    // Do this repeatedly until we find no transformations.
-    'fill: loop {
-      println!("=== Step ===");
-      for y in 0..(*h as i32) {
-        for x in 0..(*w as i32) {
-          let t = grid.get(x, y).unwrap();
-          print!("{t}");
-        }
-        println!();
-      }
-      println!();
-
-      for y in 0..(*h as i32) {
-        for x in 0..(*w as i32) {
-          if grid.get(x, y).is_some_and(|t| *t == Tile::Damaged) {
-            let n_blocked = grid.get(x, y - 1).is_none_or(|t| t.blocks_from_south());
-            let e_blocked = grid.get(x + 1, y).is_none_or(|t| t.blocks_from_west());
-            let s_blocked = grid.get(x, y + 1).is_none_or(|t| t.blocks_from_north());
-            let w_blocked = grid.get(x - 1, y).is_none_or(|t| t.blocks_from_east());
-
-            // TODO: 1,0 in the sample is not blocked from THREE directions, but it HAS strong connection
-            // from just two of those three. Need to separate the logic, as elegant as it would have been.
-
-            grid.insert(
-              x,
-              y,
-              match (n_blocked, e_blocked, s_blocked, w_blocked) {
-                (true, true, false, false) => Tile::SW,
-                (true, false, true, false) => Tile::EW,
-                (true, false, false, true) => Tile::SE,
-                (false, true, true, false) => Tile::NW,
-                (false, true, false, true) => Tile::NS,
-                (false, false, true, true) => Tile::NE,
-                _ => continue,
-              },
-            );
-            continue 'fill;
-          }
-        }
-      }
-      // If we get here, we didn't change anything in the loop
-      break;
-    }
-
-    // Now calculate the score.
-    let mut score = 0;
-    println!("I computed this outcome:");
-    for y in 0..(*h as i32) {
-      for x in 0..(*w as i32) {
-        let t = grid.get(x, y).unwrap();
-        print!("{t}");
-        let pf = 1 + (1_000 * (x as usize)) + (y as usize);
-        score += pf
-          * match t {
-            Tile::NS => 2,
-            Tile::EW => 3,
-            Tile::SE => 5,
-            Tile::SW => 7,
-            Tile::NE => 11,
-            Tile::NW => 13,
-            _ => 0,
-          };
-      }
-      println!();
-    }
-
-    println!("{w}x{h}");
-    Ok(score)
+  fn part1(&self, parsed: &Parsed, _: Option<String>) -> Result<P1Out> {
+    Ok(solve(parsed, false))
   }
 
-  fn part2(&self, _lines: &Parsed, _: Option<String>) -> Result<P2Out> {
-    Ok(0)
+  fn part2(&self, parsed: &Parsed, _: Option<String>) -> Result<P2Out> {
+    Ok(solve(parsed, true))
   }
 }
 
