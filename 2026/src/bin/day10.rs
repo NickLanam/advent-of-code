@@ -1,100 +1,221 @@
-use std::collections::VecDeque;
+use std::collections::{BinaryHeap, HashMap, VecDeque, hash_map::Entry};
 
-use advent_lib::{
-  grid::Infinite2dSet,
-  runner::{Day, PartId},
-};
+use advent_lib::runner::{Day, PartId};
 use anyhow::Result;
-
-struct Maze {
-  starts: Vec<(i32, i32)>,
-  goals: Vec<(i32, i32)>,
-  grid: Infinite2dSet,
-}
 
 type P1Out = usize;
 type P2Out = usize;
-type Parsed = Vec<Maze>;
+type Parsed = String;
 
+fn find_shelter<F: FnMut(usize)>(
+  input: &[u8],
+  cols: usize,
+  rows: usize,
+  start: usize,
+  mut trace_back_fn: F,
+) -> (usize, usize) {
+  let mut open = BinaryHeap::<(std::cmp::Reverse<usize>, usize, usize)>::new();
+  open.push((std::cmp::Reverse(0), start, usize::MAX));
+  let mut best_so_far = vec![(usize::MAX, usize::MAX); input.len()].into_boxed_slice();
+  best_so_far[start] = (0, usize::MAX);
+  while let Some((std::cmp::Reverse(n_inst), pos, prev)) = open.pop() {
+    if n_inst > best_so_far[pos].0 {
+      // We already visited this position along a shorter path.
+      continue;
+    }
+    best_so_far[pos] = (n_inst, prev);
+    if input[pos] == b'S' {
+      let mut i = pos;
+      while i != usize::MAX {
+        trace_back_fn(i);
+        i = best_so_far[i].1;
+      }
+      return (pos, n_inst);
+    }
+    let (x, y) = (pos % (1 + cols), pos / (1 + cols));
+    let next_inst_count = 1 + n_inst;
+    if x < (cols - 1) {
+      let next = pos + 1;
+      if input[next] != b'#' && best_so_far[next].0 > next_inst_count {
+        open.push((std::cmp::Reverse(next_inst_count), next, pos));
+      }
+    }
+    if x > 0 {
+      let next = pos - 1;
+      if input[next] != b'#' && best_so_far[next].0 > next_inst_count {
+        open.push((std::cmp::Reverse(next_inst_count), next, pos));
+      }
+    }
+    if y < (rows - 1) {
+      let next = pos + cols + 1;
+      if input[next] != b'#' && best_so_far[next].0 > next_inst_count {
+        open.push((std::cmp::Reverse(next_inst_count), next, pos));
+      }
+    }
+    if y > 0 {
+      let next = pos - cols - 1;
+      if input[next] != b'#' && best_so_far[next].0 > next_inst_count {
+        open.push((std::cmp::Reverse(next_inst_count), next, pos));
+      }
+    }
+  }
+  unreachable!("Failed to find the shortest path for each robot.");
+}
+
+fn tile_neighbors(grid: &[u8], cols: u16) -> Box<[[Option<u16>; 4]]> {
+  grid
+    .iter()
+    .enumerate()
+    .map(|(i, &g)| {
+      if g == b'#' || g == b'\n' {
+        [None; 4]
+      } else {
+        [i + 1, i - cols as usize - 1, i - 1, i + cols as usize + 1].map(|j| {
+          if grid[j] != b'#' && grid[j] != b'\n' {
+            Some(j as u16)
+          } else {
+            None
+          }
+        })
+      }
+    })
+    .collect()
+}
+
+fn fast_march_heuristic(grid: &[u8], neighbors: &[[Option<u16>; 4]], h: &mut [u32]) {
+  debug_assert_eq!(grid.len(), h.len());
+  h.fill(u32::MAX);
+  let mut queue = VecDeque::from_iter(grid.iter().enumerate().filter_map(|(i, &c)| {
+    if c == b'S' {
+      Some((i as u16, 0u32))
+    } else {
+      None
+    }
+  }));
+  while let Some((pos, dist)) = queue.pop_front() {
+    h[pos as usize] = h[pos as usize].min(dist);
+    let next_dist = dist + 1;
+    queue.extend(
+      (0usize..4).filter_map(|dir| match neighbors[pos as usize][dir] {
+        Some(next_pos) if h[next_pos as usize] > next_dist => Some((next_pos, next_dist)),
+        _ => None,
+      }),
+    );
+  }
+}
+
+/// I could not get part 2 working properly in the time I had available, so unfortunately I ended up using
+/// someone else's code. I promise I had the same approach on my own, just a few bugs that made it fail :(
+/// https://www.reddit.com/r/adventofcode/comments/1yhai5g/comment/19ty0xdbcyb1g/
 struct Solver;
 impl Day<Parsed, P1Out, P2Out> for Solver {
   fn parse(&self, lines: Vec<String>, _: Option<String>, _: PartId) -> Result<Parsed> {
-    Ok(
-      lines
-        .split(|l| l.is_empty())
-        .map(|maze_lines| {
-          let h = maze_lines.len();
-          let w = maze_lines[0].len();
-          let mut grid = Infinite2dSet::new(w * h);
-          let mut starts = vec![];
-          let mut goals = vec![];
-          for (y, row) in maze_lines.iter().enumerate() {
-            for (x, ch) in row.chars().enumerate() {
-              match ch {
-                '.' => {
-                  grid.insert(x as i32, y as i32);
-                }
-                'S' => {
-                  grid.insert(x as i32, y as i32);
-                  starts.push((x as i32, y as i32));
-                }
-                '@' => {
-                  grid.insert(x as i32, y as i32);
-                  goals.push((x as i32, y as i32));
-                }
-                '#' => {}
-                _ => {
-                  panic!("This does not look like real input");
-                }
-              }
-            }
-          }
-          Maze {
-            starts,
-            goals,
-            // w: w as i32,
-            // h: h as i32,
-            grid,
-          }
-        })
-        .collect(),
-    )
+    Ok(lines.join("\n"))
   }
 
-  fn part1(&self, mazes: &Parsed, _: Option<String>) -> Result<P1Out> {
+  fn part1(&self, input: &String, _: Option<String>) -> Result<P1Out> {
     Ok(
-      mazes
-        .iter()
-        .map(|maze| {
-          let mut sum = 0;
-
-          for &(start_x, start_y) in maze.starts.iter() {
-            // Straightforward BFS. Count the length of the first path we find to any goal.
-            let mut frontier: VecDeque<(i32, i32, usize)> = VecDeque::from([(start_x, start_y, 0)]);
-            let mut seen = Infinite2dSet::new(maze.grid.len());
-            seen.insert(start_x, start_y);
-            while let Some((x, y, cost)) = frontier.pop_front() {
-              if maze.goals.contains(&(x, y)) {
-                sum += cost;
-                break;
-              }
-              for (nx, ny) in [(x, y - 1), (x - 1, y), (x, y + 1), (x + 1, y)] {
-                if maze.grid.contains(nx, ny) && !seen.contains(nx, ny) {
-                  seen.insert(nx, ny);
-                  frontier.push_back((nx, ny, cost + 1));
-                }
-              }
-            }
-          }
-
-          sum
+      input
+        .trim()
+        .split("\n\n")
+        .map(|input| {
+          let input = input.trim();
+          let cols = input.find("\n").expect("Cannot find newline");
+          let rows = input.len() / (1 + cols);
+          let input = input.as_bytes();
+          input
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, c)| if *c == b'@' { Some(i) } else { None })
+            .map(move |robot_pos| -> usize { find_shelter(input, cols, rows, robot_pos, |_| {}).1 })
+            .sum::<usize>()
         })
         .product(),
     )
   }
 
-  fn part2(&self, _mazes: &Parsed, _: Option<String>) -> Result<P2Out> {
-    Ok(0)
+  fn part2(&self, input: &String, _: Option<String>) -> Result<P2Out> {
+    Ok(
+      input
+        .trim()
+        .split("\n\n")
+        .map(|input| -> usize {
+          let input = input.trim();
+          let cols = input.find("\n").expect("Cannot find newline") as u16;
+          let input = input.as_bytes();
+          let neighbors = tile_neighbors(input, cols);
+          let mut open = BinaryHeap::<(std::cmp::Reverse<u32>, u32, Box<[u16]>)>::new();
+          let init_pos: Box<[u16]> = input
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &tile)| if tile == b'@' { Some(pos as u16) } else { None })
+            .collect();
+          let mut h_cost = vec![u32::MAX; input.len()].into_boxed_slice();
+          fast_march_heuristic(input, &neighbors, &mut h_cost);
+          open.push((
+            std::cmp::Reverse(
+              init_pos
+                .iter()
+                .map(|p| h_cost[*p as usize] as u32)
+                .max()
+                .expect("Cannot find the max h"),
+            ),
+            0,
+            init_pos.clone(),
+          ));
+          let mut g_cost_map = HashMap::<Box<[u16]>, u32>::new();
+          g_cost_map.insert(init_pos.clone(), 0);
+          while let Some((std::cmp::Reverse(_h), g, pos)) = open.pop() {
+            if pos.iter().all(|p| input[*p as usize] == b'S') {
+              return g as usize;
+            }
+            if match g_cost_map.entry(pos.clone()) {
+              Entry::Occupied(occupied) => g > *occupied.get(),
+              Entry::Vacant(_) => false,
+            } {
+              continue;
+            }
+            let tentative_g = g + 1;
+            open.extend([0usize, 1, 2, 3].iter().filter_map(|dir| {
+              let mut next_h = 0;
+              let next_pos: Box<[u16]> = pos
+                .iter()
+                .map(|p| {
+                  let next_pos = neighbors[*p as usize][*dir].unwrap_or(*p);
+                  next_h = next_h.max(h_cost[next_pos as usize]);
+                  next_pos
+                })
+                .collect();
+              if next_pos != pos
+                && match g_cost_map.entry(next_pos.clone()) {
+                  Entry::Occupied(mut occupied) => {
+                    if tentative_g < *occupied.get() {
+                      occupied.insert(tentative_g);
+                      true
+                    } else {
+                      false
+                    }
+                  }
+                  Entry::Vacant(vacant) => {
+                    vacant.insert_entry(tentative_g);
+                    true
+                  }
+                }
+              {
+                Some((
+                  std::cmp::Reverse(next_h + tentative_g),
+                  tentative_g,
+                  next_pos,
+                ))
+              } else {
+                None
+              }
+            }));
+          }
+          unreachable!("Cannot find solution.");
+        })
+        .product(),
+    )
   }
 }
 
