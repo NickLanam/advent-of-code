@@ -1,11 +1,75 @@
 use advent_lib::runner::{Day, PartId};
 use anyhow::Result;
 
+fn range_intersection(
+  (min_a, max_a): (i64, i64),
+  (min_b, max_b): (i64, i64),
+) -> Option<(i64, i64)> {
+  let start = min_a.max(min_b);
+  let end = max_a.min(max_b);
+  (start <= end).then_some((start, end))
+}
+
+fn merge_adjacent_ranges(ranges: &mut [(i64, i64)]) -> Vec<(i64, i64)> {
+  ranges.sort_unstable();
+  let mut merged: Vec<(i64, i64)> = vec![];
+  for &(min, max) in ranges.iter() {
+    if let Some((_last_min, last_max)) = merged.last_mut()
+      && min <= *last_max + 1
+    {
+      *last_max = (*last_max).max(max);
+    } else {
+      merged.push((min, max));
+    }
+  }
+  merged
+}
+
 #[derive(Debug)]
 struct Instruction {
   v: i64,
   is_sub: bool,
   cond: Option<(bool, i64)>,
+}
+impl Instruction {
+  fn cond_range(&self) -> (i64, i64) {
+    match self.cond {
+      None => (i64::MIN, i64::MAX),
+      Some((false, n)) => (i64::MIN, n - 1),
+      Some((true, n)) => (n + 1, i64::MAX),
+    }
+  }
+
+  fn cond_range_inverted(&self) -> Option<(i64, i64)> {
+    match self.cond {
+      None => None,
+      Some((false, n)) => Some((n, i64::MAX)),
+      Some((true, n)) => Some((i64::MIN, n)),
+    }
+  }
+
+  fn op_inverted(&self, (min, max): &(i64, i64)) -> (i64, i64) {
+    if self.is_sub {
+      (self.v - max, self.v - min)
+    } else {
+      (min - self.v, max - self.v)
+    }
+  }
+
+  fn invert(&self, outputs: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let cond = self.cond_range();
+    let cond_inverted = self.cond_range_inverted();
+    let mut inputs = vec![];
+    for output in outputs.iter() {
+      if let Some(input) = range_intersection(self.op_inverted(output), cond) {
+        inputs.push(input);
+      }
+      if let Some(skipped) = cond_inverted.and_then(|range| range_intersection(*output, range)) {
+        inputs.push(skipped);
+      }
+    }
+    merge_adjacent_ranges(&mut inputs)
+  }
 }
 
 type P1Out = i64;
@@ -62,8 +126,16 @@ impl Day<Parsed, P1Out, P2Out> for Solver {
     Ok(acc)
   }
 
-  fn part2(&self, _lines: &Parsed, _: Option<String>) -> Result<P2Out> {
-    Ok(0)
+  fn part2(&self, instructions: &Parsed, _: Option<String>) -> Result<P2Out> {
+    Ok(
+      instructions
+        .iter()
+        .rev()
+        .fold(vec![(2026, 2026)], |acc, inst| inst.invert(&acc))
+        .iter()
+        .map(|&(min, max)| max - min + 1)
+        .sum(),
+    )
   }
 }
 
