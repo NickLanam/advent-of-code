@@ -111,6 +111,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "advent_of_code_2021"
+version = "1.0.0"
+dependencies = [
+ "advent_lib",
+ "anyhow",
+]
+
+[[package]]
 name = "advent_of_code_2025"
 version = "1.0.0"
 dependencies = [
