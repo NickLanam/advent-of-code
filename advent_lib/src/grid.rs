@@ -1,5 +1,18 @@
 use fnv::{FnvBuildHasher, FnvHashMap};
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::{
+  collections::{HashMap, HashSet, hash_map::Entry},
+  fmt::{Debug, Display},
+};
+
+pub struct BoundingBox {
+  pub min_x: i32,
+  pub max_x: i32,
+  pub min_y: i32,
+  pub max_y: i32,
+  // Convenience, trivially calculated from the above
+  pub width: usize,
+  pub height: usize,
+}
 
 pub fn to_key(x: i32, y: i32) -> u64 {
   let xu = x as u32;
@@ -106,6 +119,27 @@ impl Infinite2dSet {
   pub fn keys(&self) -> impl Iterator<Item = (i32, i32)> + use<'_> {
     self.state.iter().map(|k| from_key(*k))
   }
+
+  pub fn bounding_box(&self) -> BoundingBox {
+    let mut min_x = 0;
+    let mut max_x = 0;
+    let mut min_y = 0;
+    let mut max_y = 0;
+    for (x, y) in self.keys() {
+      min_x = min_x.min(x);
+      max_x = max_x.max(x);
+      min_y = min_y.min(y);
+      max_y = max_y.max(y);
+    }
+    BoundingBox {
+      min_x,
+      max_x,
+      min_y,
+      max_y,
+      width: (min_x.abs_diff(max_x) + 1) as usize,
+      height: (min_y.abs_diff(max_y) + 1) as usize,
+    }
+  }
 }
 impl FromIterator<(i32, i32)> for Infinite2dSet {
   fn from_iter<T: IntoIterator<Item = (i32, i32)>>(iter: T) -> Self {
@@ -114,6 +148,41 @@ impl FromIterator<(i32, i32)> for Infinite2dSet {
       set.insert(x, y);
     }
     set
+  }
+}
+
+impl Display for Infinite2dSet {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let bounds = self.bounding_box();
+    writeln!(
+      f,
+      "Infinite2dSet, {}×{}, x ranging {}..={} and y ranging {}..={}, with {} entries",
+      bounds.width,
+      bounds.height,
+      bounds.min_x,
+      bounds.max_x,
+      bounds.min_y,
+      bounds.max_y,
+      self.len()
+    )
+  }
+}
+
+impl Debug for Infinite2dSet {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let bounds = self.bounding_box();
+    writeln!(
+      f,
+      "Infinite2dSet, {}×{}, x ranging {}..={} and y ranging {}..={}",
+      bounds.width, bounds.height, bounds.min_x, bounds.max_x, bounds.min_y, bounds.max_y
+    )?;
+    for y in bounds.min_y..=bounds.max_y {
+      for x in bounds.min_x..=bounds.max_x {
+        write!(f, "{}", if self.contains(x, y) { '#' } else { '.' })?;
+      }
+      writeln!(f, "")?;
+    }
+    Ok(())
   }
 }
 
@@ -361,10 +430,32 @@ impl<V: Clone + PartialEq> Infinite2dGrid<V> {
     self.state.len()
   }
 
+  pub fn bounding_box(&self) -> BoundingBox {
+    let mut min_x = 0;
+    let mut max_x = 0;
+    let mut min_y = 0;
+    let mut max_y = 0;
+    for (x, y) in self.keys() {
+      min_x = min_x.min(x);
+      max_x = max_x.max(x);
+      min_y = min_y.min(y);
+      max_y = max_y.max(y);
+    }
+    BoundingBox {
+      min_x,
+      max_x,
+      min_y,
+      max_y,
+      width: (min_x.abs_diff(max_x) + 1) as usize,
+      height: (min_y.abs_diff(max_y) + 1) as usize,
+    }
+  }
+
   pub fn is_empty(&self) -> bool {
     self.state.is_empty()
   }
 }
+
 impl<V: Clone + PartialEq> FromIterator<((i32, i32), V)> for Infinite2dGrid<V> {
   fn from_iter<T: IntoIterator<Item = ((i32, i32), V)>>(iter: T) -> Self {
     let mut grid = Infinite2dGrid::new(1);
@@ -383,5 +474,43 @@ impl<'a, V: Clone + PartialEq> FromIterator<(i32, i32, &'a V)> for Infinite2dGri
       grid.insert(x, y, v.clone());
     }
     grid
+  }
+}
+
+impl<V: Clone + PartialEq> Display for Infinite2dGrid<V> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let bounds = self.bounding_box();
+    writeln!(
+      f,
+      "Infinite2dGrid, {}×{}, x ranging {}..={} and y ranging {}..={}, with {} entries",
+      bounds.width,
+      bounds.height,
+      bounds.min_x,
+      bounds.max_x,
+      bounds.min_y,
+      bounds.max_y,
+      self.len()
+    )
+  }
+}
+
+impl<V> Debug for Infinite2dGrid<V>
+where
+  V: Clone + PartialEq + Debug + Default,
+{
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let bounds = self.bounding_box();
+    writeln!(
+      f,
+      "Infinite2dGrid, {}×{}, x ranging {}..={} and y ranging {}..={}",
+      bounds.width, bounds.height, bounds.min_x, bounds.max_x, bounds.min_y, bounds.max_y
+    )?;
+    for y in bounds.min_y..=bounds.max_y {
+      for x in bounds.min_x..=bounds.max_x {
+        write!(f, "{:?}", self.get(x, y).cloned().unwrap_or_default())?;
+      }
+      writeln!(f, "")?;
+    }
+    Ok(())
   }
 }
